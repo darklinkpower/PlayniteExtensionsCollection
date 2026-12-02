@@ -4,9 +4,10 @@ using SteamWishlistDiscountNotifier.Domain.Interfaces;
 using SteamWishlistDiscountNotifier.Domain.ValueObjects;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
+using System.Web;
 using System.Threading.Tasks;
 
 namespace SteamWishlistDiscountNotifier.Application.Steam.JwtToken
@@ -97,6 +98,14 @@ namespace SteamWishlistDiscountNotifier.Application.Steam.JwtToken
                             return null;
                         }
 
+                        if (!string.Equals(payload.Sub, result.SteamId, StringComparison.Ordinal))
+                        {
+                            _logger.Error("Steam login cookie account does not match JWT subject.");
+                            InvalidateToken();
+                            return null;
+                        }
+
+                        _jwtToken = result.Token;
                         _tokenExpiration = DateTimeOffset
                             .FromUnixTimeSeconds(payload.Exp)
                             .DateTime;
@@ -143,16 +152,58 @@ namespace SteamWishlistDiscountNotifier.Application.Steam.JwtToken
                     return TokenRetrievalResult.Fail(TokenRetrievalStatus.NotLoggedIn); // If the user is not logged in, Steam redirects to the login page, which has a different URL. So we can use this to detect that specific case.
                 }
 
-                var source = webView.GetPageSource();
-                var match = Regex.Match(source, @"webapi_token&quot;:&quot;(.*?)(?=&quot;)");
-                if (!match.Success)
+                var tokenCookie = webView.GetCookies()
+                    .Where(cookie => cookie.Name == "steamLoginSecure" && IsSteamCookieDomain(cookie.Domain))
+                    .OrderBy(cookie => GetSteamCookieDomainPriority(cookie.Domain))
+                    .FirstOrDefault(cookie => !string.IsNullOrWhiteSpace(cookie.Value));
+                if (tokenCookie == null)
                 {
-                    _logger.Error($"JWT token not found in page source: {address}");
+                    _logger.Error("Steam login cookie not found.");
                     return TokenRetrievalResult.Fail(TokenRetrievalStatus.ParseFailure);
                 }
 
-                return TokenRetrievalResult.Success(match.Groups[1].Value);
+                var loginCookie = HttpUtility.UrlDecode(tokenCookie.Value);
+                var splitIndex = loginCookie?.IndexOf("||", StringComparison.Ordinal) ?? -1;
+                if (string.IsNullOrEmpty(loginCookie) || splitIndex <= 0 || splitIndex + 2 >= loginCookie.Length)
+                {
+                    _logger.Error("Steam login cookie has an invalid format.");
+                    return TokenRetrievalResult.Fail(TokenRetrievalStatus.ParseFailure);
+                }
+
+                var userId = loginCookie.Substring(0, splitIndex);
+                if (!ulong.TryParse(userId, NumberStyles.None, CultureInfo.InvariantCulture, out var steamId) || steamId == 0)
+                {
+                    _logger.Error("Steam login cookie contains an invalid user ID.");
+                    return TokenRetrievalResult.Fail(TokenRetrievalStatus.ParseFailure);
+                }
+
+                var accessToken = loginCookie.Substring(splitIndex + 2);
+                return TokenRetrievalResult.Success(accessToken, steamId.ToString(CultureInfo.InvariantCulture));
             }
+        }
+
+        private static bool IsSteamCookieDomain(string domain)
+        {
+            var normalizedDomain = domain?.TrimStart('.');
+            return string.Equals(normalizedDomain, "steamcommunity.com", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedDomain, "store.steampowered.com", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalizedDomain, "steampowered.com", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int GetSteamCookieDomainPriority(string domain)
+        {
+            var normalizedDomain = domain?.TrimStart('.');
+            if (string.Equals(normalizedDomain, "steamcommunity.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            if (string.Equals(normalizedDomain, "store.steampowered.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+
+            return 2;
         }
 
         private SteamJwtTokenPayload DecodeJwtPayload(string jwt)
