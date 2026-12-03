@@ -185,25 +185,19 @@ namespace SteamWishlistDiscountNotifier.Application.Steam.JwtToken
         private static bool IsSteamCookieDomain(string domain)
         {
             var normalizedDomain = domain?.TrimStart('.');
-            return string.Equals(normalizedDomain, "steamcommunity.com", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalizedDomain, "store.steampowered.com", StringComparison.OrdinalIgnoreCase)
+            return string.Equals(normalizedDomain, "store.steampowered.com", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(normalizedDomain, "steampowered.com", StringComparison.OrdinalIgnoreCase);
         }
 
         private static int GetSteamCookieDomainPriority(string domain)
         {
             var normalizedDomain = domain?.TrimStart('.');
-            if (string.Equals(normalizedDomain, "steamcommunity.com", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(normalizedDomain, "store.steampowered.com", StringComparison.OrdinalIgnoreCase))
             {
                 return 0;
             }
 
-            if (string.Equals(normalizedDomain, "store.steampowered.com", StringComparison.OrdinalIgnoreCase))
-            {
-                return 1;
-            }
-
-            return 2;
+            return 1;
         }
 
         private SteamJwtTokenPayload DecodeJwtPayload(string jwt)
